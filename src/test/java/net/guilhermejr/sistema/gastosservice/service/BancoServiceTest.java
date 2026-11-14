@@ -162,8 +162,8 @@ public class BancoServiceTest {
         Mockito.when(pluggyClient.faturas(Mockito.any(), Mockito.any())).thenReturn(List.of());
         Mockito.when(pluggyClient.transacoes(Mockito.any(), Mockito.any())).thenReturn(List.of());
         Mockito.when(pluggyClient.contas(Mockito.any())).thenReturn(List.of(
-                new PluggyClient.Conta("outro", "CREDIT", "OUTRO", "1111", null, new PluggyClient.DadosCredito(new BigDecimal("1000"), new BigDecimal("10"), "2026-11-20")),
-                new PluggyClient.Conta("c1", "CREDIT", "PERSONNALITE", "5943", null, new PluggyClient.DadosCredito(new BigDecimal("15500"), new BigDecimal("879.42"), "2026-11-06"))));
+                new PluggyClient.Conta("outro", null, "CREDIT", null, "OUTRO", "1111", null, new PluggyClient.DadosCredito(new BigDecimal("1000"), new BigDecimal("10"), "2026-11-20"), null),
+                new PluggyClient.Conta("c1", null, "CREDIT", null, "PERSONNALITE", "5943", null, new PluggyClient.DadosCredito(new BigDecimal("15500"), new BigDecimal("879.42"), "2026-11-06"), null)));
         Cartao cartao = new Cartao();
         cartao.setDiaVencimento(6);
         cartao.setBancoContaId("c1");
@@ -191,8 +191,8 @@ public class BancoServiceTest {
                 Mockito.mock(TransacaoBancoMapper.class), null, null);
         Mockito.when(pluggyClient.faturas(Mockito.any(), Mockito.any())).thenReturn(List.of());
         Mockito.when(pluggyClient.transacoes(Mockito.any(), Mockito.any())).thenReturn(List.of());
-        Mockito.when(pluggyClient.contas(Mockito.any())).thenReturn(List.of(new PluggyClient.Conta("c1", "CREDIT", "PERSONNALITE", "5943",
-                null, new PluggyClient.DadosCredito(new BigDecimal("14000"), new BigDecimal("1283.20"), vencimento))));
+        Mockito.when(pluggyClient.contas(Mockito.any())).thenReturn(List.of(new PluggyClient.Conta("c1", null, "CREDIT", null, "PERSONNALITE", "5943",
+                null, new PluggyClient.DadosCredito(new BigDecimal("14000"), new BigDecimal("1283.20"), vencimento), null)));
         Mockito.when(faturaService.mesDaFaturaAtual(Mockito.any())).thenReturn(YearMonth.of(2027, 1));
         Cartao cartao = new Cartao();
         cartao.setDiaVencimento(6);

@@ -22,8 +22,7 @@ import java.util.UUID;
 /**
  * Aviso de segunda-feira com o que vence na semana — de hoje até domingo — e o que já
  * está atrasado, a pagar e a receber. Vai por push, que chega a uma pessoa só: o usuário
- * avisado é {@code avisoUsuario} ou, sem ele, o mesmo {@code pluggyUsuario} da integração
- * com o banco. Sem nenhum dos dois, o aviso fica desligado.
+ * avisado é {@code avisoUsuario}, no Vault. Sem ele, o aviso fica desligado.
  */
 @Log4j2
 @Service
@@ -42,7 +41,7 @@ public class AvisoSemanalService {
     private final String usuario;
 
     public AvisoSemanalService(DashboardService dashboardService, Clock clock,
-                               @Value("${avisoUsuario:${pluggyUsuario:}}") String usuario) {
+                               @Value("${avisoUsuario:}") String usuario) {
         this.dashboardService = dashboardService;
         this.clock = clock;
         this.usuario = usuario;
@@ -53,7 +52,7 @@ public class AvisoSemanalService {
     public Optional<String> montar() {
 
         if (usuario.isBlank()) {
-            log.info("Aviso semanal desligado: sem avisoUsuario nem pluggyUsuario no Vault");
+            log.info("Aviso semanal desligado: sem avisoUsuario no Vault");
             return Optional.empty();
         }
 

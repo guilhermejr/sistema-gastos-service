@@ -37,11 +37,11 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * Transações do cartão buscadas no banco (Itaú, pelo Meu Pluggy), guardadas para
- * conciliar com os lançamentos. Buscar não cria nem altera lançamento nenhum.
+ * Transações do cartão buscadas no banco (pelo Meu Pluggy), guardadas para conciliar
+ * com os lançamentos. Buscar não cria nem altera lançamento nenhum.
  *
- * <p>Só o usuário dono das credenciais da Pluggy ({@code pluggyUsuario}) vê e liga
- * cartões ao banco; para os demais a integração não existe.
+ * <p>Só quem tem credenciais da Pluggy vê e liga cartões ao banco, e cada um só os da
+ * própria conexão; para os demais a integração não existe.
  */
 @Log4j2
 @RequiredArgsConstructor
@@ -67,8 +67,7 @@ public class BancoService {
         if (!pluggyClient.liberadoPara(usuario())) {
             return List.of();
         }
-        String chave = pluggyClient.autenticar();
-        return pluggyClient.contas(chave).stream()
+        return pluggyClient.contas(pluggyClient.autenticar(usuario())).stream()
                 .filter(conta -> "CREDIT".equals(conta.type()))
                 .map(conta -> new CartaoBancoResponse(conta.id(), conta.name(),
                         cartaoRepository.findByBancoContaId(conta.id()).map(Cartao::getId).orElse(null)))
@@ -107,7 +106,7 @@ public class BancoService {
             return cartaoMapper.mapObject(cartaoRepository.save(cartao));
         }
 
-        boolean existe = pluggyClient.contas(pluggyClient.autenticar()).stream()
+        boolean existe = pluggyClient.contas(pluggyClient.autenticar(usuario())).stream()
                 .anyMatch(conta -> "CREDIT".equals(conta.type()) && conta.id().equals(bancoContaId));
         if (!existe) {
             throw new ExceptionDefault("Cartão do banco não encontrado.");
@@ -146,8 +145,8 @@ public class BancoService {
             throw new ExceptionDefault("O cartão não está ligado ao banco.");
         }
 
-        String chave = pluggyClient.autenticar();
-        Optional<PluggyClient.DadosCredito> credito = pluggyClient.contas(chave).stream()
+        PluggyClient.Sessao sessao = pluggyClient.autenticar(cartao.getUsuario());
+        Optional<PluggyClient.DadosCredito> credito = pluggyClient.contas(sessao).stream()
                 .filter(conta -> conta.id().equals(cartao.getBancoContaId()) && conta.creditData() != null)
                 .findFirst()
                 .map(PluggyClient.Conta::creditData);
@@ -164,9 +163,9 @@ public class BancoService {
                     credito.get().vencimento(), anterior, novoDiaVencimento);
         }
 
-        Map<String, YearMonth> mesPorFatura = pluggyClient.faturas(chave, cartao.getBancoContaId()).stream()
+        Map<String, YearMonth> mesPorFatura = pluggyClient.faturas(sessao, cartao.getBancoContaId()).stream()
                 .collect(Collectors.toMap(PluggyClient.Fatura::id, fatura -> YearMonth.from(local(fatura.dueDate())), (a, b) -> a));
-        List<PluggyClient.Transacao> doBanco = pluggyClient.transacoes(chave, cartao.getBancoContaId());
+        List<PluggyClient.Transacao> doBanco = pluggyClient.transacoes(sessao, cartao.getBancoContaId());
 
         YearMonth inicio = YearMonth.from(cartao.getBancoInicioFatura());
         Map<String, TransacaoBanco> guardadas = transacaoBancoRepository.findAllByCartao(cartao).stream()

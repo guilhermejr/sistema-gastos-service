@@ -5,7 +5,11 @@ import lombok.*;
 import java.time.LocalDateTime;
 import java.util.List;
 
-/** Como está a conexão da Pluggy com o banco. Horários em UTC. */
+/**
+ * Como está a conexão da Pluggy com o banco. Horários em UTC. Com mais de um banco, os
+ * campos de cima juntam todos (ver {@code ConexaoBancoService}) e {@code conexoes} traz
+ * cada um.
+ */
 @Getter
 @Setter
 @NoArgsConstructor
@@ -23,5 +27,7 @@ public class ConexaoBancoResponse {
     private LocalDateTime consentimentoExpira;
     /** O que precisa de atenção; vazio quando está tudo certo. */
     private List<String> alertas;
+    /** Uma por banco, na ordem do Vault. */
+    private List<ConexaoBancoItemResponse> conexoes;
 
 }

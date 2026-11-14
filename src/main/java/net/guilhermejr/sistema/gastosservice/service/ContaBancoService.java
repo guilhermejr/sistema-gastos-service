@@ -35,10 +35,10 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
- * Transações da conta corrente buscadas no banco (Itaú, pelo Meu Pluggy), guardadas para
+ * Transações da conta corrente buscadas no banco (pelo Meu Pluggy), guardadas para
  * conciliar com os lançamentos e movimentações da conta. Buscar não cria nem altera nada
- * na conta. Como no cartão, só o usuário dono das credenciais ({@code pluggyUsuario}) vê
- * e liga contas ao banco.
+ * na conta. Como no cartão, só quem tem credenciais da Pluggy vê e liga contas ao banco,
+ * e cada um só as da própria conexão.
  */
 @Log4j2
 @RequiredArgsConstructor
@@ -65,10 +65,9 @@ public class ContaBancoService {
         if (!pluggyClient.liberadoPara(usuario())) {
             return List.of();
         }
-        String chave = pluggyClient.autenticar();
-        return pluggyClient.contas(chave).stream()
+        return pluggyClient.contas(pluggyClient.autenticar(usuario())).stream()
                 .filter(conta -> "BANK".equals(conta.type()))
-                .map(conta -> new ContaBancoResponse(conta.id(), conta.name(), conta.balance(),
+                .map(conta -> new ContaBancoResponse(conta.id(), nome(conta), conta.balance(),
                         contaRepository.findByBancoContaId(conta.id()).map(Conta::getId).orElse(null)))
                 .toList();
 
@@ -97,7 +96,7 @@ public class ContaBancoService {
         }
 
         if (bancoContaId != null) {
-            boolean existe = pluggyClient.contas(pluggyClient.autenticar()).stream()
+            boolean existe = pluggyClient.contas(pluggyClient.autenticar(usuario())).stream()
                     .anyMatch(c -> "BANK".equals(c.type()) && c.id().equals(bancoContaId));
             if (!existe) {
                 throw new ExceptionDefault("Conta do banco não encontrada.");
@@ -143,8 +142,8 @@ public class ContaBancoService {
             throw new ExceptionDefault("A conta não está ligada ao banco.");
         }
 
-        String chave = pluggyClient.autenticar();
-        List<PluggyClient.Transacao> doBanco = pluggyClient.transacoes(chave, conta.getBancoContaId());
+        PluggyClient.Sessao sessao = pluggyClient.autenticar(conta.getUsuario());
+        List<PluggyClient.Transacao> doBanco = pluggyClient.transacoes(sessao, conta.getBancoContaId());
         Map<String, TransacaoBanco> guardadas = transacaoBancoRepository.findAllByConta(conta).stream()
                 .collect(Collectors.toMap(TransacaoBanco::getBancoId, Function.identity()));
 
@@ -193,7 +192,7 @@ public class ContaBancoService {
                 .map(t -> ConciliacaoContaService.pagamentoNaDataDoBanco(t.getMovimentacao(), t, hoje))
                 .flatMap(Optional::stream)
                 .forEach(movimentacaoRepository::save);
-        pluggyClient.contas(chave).stream()
+        pluggyClient.contas(sessao).stream()
                 .filter(c -> c.id().equals(conta.getBancoContaId()))
                 .findFirst()
                 .ifPresent(c -> conta.setBancoSaldo(c.balance()));
@@ -299,6 +298,19 @@ public class ContaBancoService {
 
     private static Object[] valores(TransacaoBanco t) {
         return new Object[]{t.getTipo(), t.getDescricao(), t.getValor(), t.getData(), t.getPendente(), t.getCategoriaBanco()};
+    }
+
+    /**
+     * O banco e o tipo da conta ("Itaú · Poupança"): o banco manda o mesmo nome ("itau")
+     * para a conta corrente e a poupança, e um nome que não diz o banco no Nubank.
+     */
+    static String nome(PluggyClient.Conta conta) {
+        String tipo = switch (conta.subtype() == null ? "" : conta.subtype()) {
+            case "CHECKING_ACCOUNT" -> "Conta corrente";
+            case "SAVINGS_ACCOUNT" -> "Poupança";
+            default -> null;
+        };
+        return tipo == null ? conta.banco() : conta.banco() + " · " + tipo;
     }
 
     private void verificarLiberado() {

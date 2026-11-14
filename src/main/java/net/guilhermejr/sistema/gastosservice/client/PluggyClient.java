@@ -3,7 +3,9 @@ package net.guilhermejr.sistema.gastosservice.client;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import lombok.extern.log4j.Log4j2;
 import net.guilhermejr.sistema.gastosservice.exception.ExceptionDefault;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.core.env.Environment;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -17,81 +19,84 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Supplier;
 
 /**
- * Leitura dos dados do Itaú pelo Meu Pluggy (Open Finance). Só lê: autentica, lista as
- * contas da conexão, as faturas e as transações de uma conta.
+ * Leitura dos dados do banco pelo Meu Pluggy (Open Finance). Só lê: autentica, lista as
+ * contas das conexões, as faturas e as transações de uma conta.
  *
- * <p>As credenciais vêm do Vault ({@code secret/gastos-service}). Sem elas o serviço sobe
- * normalmente e só a integração responde que não está configurada.
+ * <p>As credenciais do Meu Pluggy são de uma pessoa, e cada usuário tem as suas no Vault
+ * ({@code secret/gastos-service}): {@code pluggy.usuarios.<id>.clientId}, {@code .clientSecret}
+ * e {@code .itens} (as conexões, uma por banco, separadas por vírgula). Sem credenciais o
+ * serviço sobe normalmente e só a integração responde que não está configurada.
  */
 @Log4j2
 @Component
 public class PluggyClient {
 
     private final RestClient restClient = RestClient.builder().baseUrl("https://api.pluggy.ai").build();
-    private final String clientId;
-    private final String clientSecret;
-    private final String itemId;
-    private final String usuario;
+    private final Map<String, Credenciais> credenciais = new HashMap<>();
 
-    public PluggyClient(@Value("${pluggyClientID:}") String clientId, @Value("${pluggySecretID:}") String clientSecret,
-                        @Value("${pluggyItemId:}") String itemId, @Value("${pluggyUsuario:}") String usuario) {
-        this.clientId = clientId;
-        this.clientSecret = clientSecret;
-        this.itemId = itemId;
-        this.usuario = usuario;
+    public PluggyClient(Environment environment) {
+        Binder.get(environment).bind("pluggy.usuarios", Bindable.mapOf(String.class, Credenciais.class))
+                .orElse(Map.of())
+                .forEach((id, c) -> {
+                    if (c.completas()) {
+                        credenciais.put(id.toLowerCase(), c);
+                    } else {
+                        log.warn("Credenciais da Pluggy incompletas para o usuário {}", id);
+                    }
+                });
     }
 
-    /**
-     * As credenciais do Meu Pluggy são de uma pessoa: só o usuário em {@code pluggyUsuario}
-     * pode ligar cartões ao banco e ver as transações.
-     */
-    public boolean liberadoPara(UUID usuarioLogado) {
-        return configurado() && usuario.equalsIgnoreCase(usuarioLogado.toString());
+    /** Só quem tem credenciais da Pluggy liga cartões e contas ao banco e vê as transações. */
+    public boolean liberadoPara(UUID usuario) {
+        return credenciais.containsKey(usuario.toString());
     }
 
-    public boolean configurado() {
-        return !clientId.isBlank() && !clientSecret.isBlank() && !itemId.isBlank() && !usuario.isBlank();
-    }
+    /** Gera a chave de acesso do usuário (vale 2 horas); cada sincronização pede uma. */
+    public Sessao autenticar(UUID usuario) {
 
-    /** Gera a chave de acesso (vale 2 horas); cada sincronização pede uma. */
-    public String autenticar() {
-
-        if (!configurado()) {
+        Credenciais c = credenciais.get(usuario.toString());
+        if (c == null) {
             throw new ExceptionDefault("A integração com o banco não está configurada.");
         }
         Autenticacao autenticacao = chamar(() -> restClient.post().uri("/auth")
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(Map.of("clientId", clientId, "clientSecret", clientSecret))
+                .body(Map.of("clientId", c.clientId(), "clientSecret", c.clientSecret()))
                 .retrieve().body(Autenticacao.class));
-        return autenticacao.apiKey();
+        return new Sessao(autenticacao.apiKey(), c.itens());
 
     }
 
-    public List<Conta> contas(String chave) {
+    /** As contas de todas as conexões do usuário. */
+    public List<Conta> contas(Sessao sessao) {
 
-        return chamar(() -> restClient.get().uri("/accounts?itemId={item}", itemId)
-                .header("X-API-KEY", chave).retrieve().body(PaginaContas.class)).results();
-
-    }
-
-    /** A conexão com o banco: quando a Pluggy buscou os dados, quando busca de novo e se deu erro. */
-    public Item item(String chave) {
-
-        return chamar(() -> restClient.get().uri("/items/{item}", itemId)
-                .header("X-API-KEY", chave).retrieve().body(Item.class));
+        return sessao.itens().stream()
+                .flatMap(item -> chamar(() -> restClient.get().uri("/accounts?itemId={item}", item)
+                        .header("X-API-KEY", sessao.chave()).retrieve().body(PaginaContas.class)).results().stream())
+                .toList();
 
     }
 
-    public List<Fatura> faturas(String chave, String contaId) {
+    /** As conexões com os bancos: quando a Pluggy buscou os dados, quando busca de novo e se deu erro. */
+    public List<Item> itens(Sessao sessao) {
+
+        return sessao.itens().stream()
+                .map(item -> chamar(() -> restClient.get().uri("/items/{item}", item)
+                        .header("X-API-KEY", sessao.chave()).retrieve().body(Item.class)))
+                .toList();
+
+    }
+
+    public List<Fatura> faturas(Sessao sessao, String contaId) {
 
         return chamar(() -> restClient.get().uri("/bills?accountId={conta}", contaId)
-                .header("X-API-KEY", chave).retrieve().body(PaginaFaturas.class)).results();
+                .header("X-API-KEY", sessao.chave()).retrieve().body(PaginaFaturas.class)).results();
 
     }
 
@@ -100,7 +105,7 @@ public class PluggyClient {
      * em que serão cobradas, e um filtro até hoje as deixaria de fora. Páginas de 500,
      * por cursor: {@code next} traz o {@code after} da próxima página.
      */
-    public List<Transacao> transacoes(String chave, String contaId) {
+    public List<Transacao> transacoes(Sessao sessao, String contaId) {
 
         List<Transacao> transacoes = new ArrayList<>();
         String after = null;
@@ -114,7 +119,7 @@ public class PluggyClient {
                         }
                         return uri.build(variaveis);
                     })
-                    .header("X-API-KEY", chave).retrieve().body(PaginaTransacoes.class));
+                    .header("X-API-KEY", sessao.chave()).retrieve().body(PaginaTransacoes.class));
             transacoes.addAll(pagina.results());
             after = cursor(pagina.next());
         } while (after != null);
@@ -148,6 +153,18 @@ public class PluggyClient {
 
     }
 
+    record Credenciais(String clientId, String clientSecret, List<String> itens) {
+
+        boolean completas() {
+            return clientId != null && !clientId.isBlank() && clientSecret != null && !clientSecret.isBlank()
+                    && itens != null && !itens.isEmpty() && itens.stream().noneMatch(String::isBlank);
+        }
+
+    }
+
+    /** A chave de acesso de um usuário e as conexões dele. */
+    public record Sessao(String chave, List<String> itens) {}
+
     @JsonIgnoreProperties(ignoreUnknown = true)
     record Autenticacao(String apiKey) {}
 
@@ -161,11 +178,31 @@ public class PluggyClient {
     record PaginaTransacoes(List<Transacao> results, String next) {}
 
     /**
-     * {@code type}: BANK ou CREDIT. Na conta corrente do Itaú, {@code balance} já inclui o
+     * {@code type}: BANK ou CREDIT; {@code subtype}: CHECKING_ACCOUNT, SAVINGS_ACCOUNT ou
+     * CREDIT_CARD — a poupança do Itaú vem com o mesmo nome da conta corrente. Na conta corrente do Itaú, {@code balance} já inclui o
      * que está na aplicação automática.
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record Conta(String id, String type, String name, String number, BigDecimal balance, DadosCredito creditData) {}
+    public record Conta(String id, String itemId, String type, String subtype, String name, String number, BigDecimal balance,
+                        DadosCredito creditData, DadosBancarios bankData) {
+
+        /**
+         * O banco da conta, pelo código no número para transferência ("341/0221/…"). O
+         * conector de todas as conexões do Meu Pluggy se chama "MeuPluggy", então o nome
+         * dele não diz o banco. Código desconhecido: o nome da conta.
+         */
+        public String banco() {
+            String codigo = bankData == null || bankData.transferNumber() == null ? "" : bankData.transferNumber().split("/")[0];
+            return BANCOS.getOrDefault(codigo, name);
+        }
+
+    }
+
+    private static final Map<String, String> BANCOS = Map.of("001", "Banco do Brasil", "033", "Santander", "077", "Inter",
+            "104", "Caixa", "237", "Bradesco", "260", "Nubank", "336", "C6 Bank", "341", "Itaú");
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record DadosBancarios(String transferNumber) {}
 
     /**
      * Limite do cartão; o disponível já desconta as parcelas futuras. {@code balanceDueDate}
@@ -195,7 +232,7 @@ public class PluggyClient {
      * Pluggy atualiza sozinho uma vez por dia ({@code nextAutoSyncAt}), 24h depois da última.
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record Item(String status, String executionStatus, OffsetDateTime lastUpdatedAt, OffsetDateTime nextAutoSyncAt,
+    public record Item(String id, String status, String executionStatus, OffsetDateTime lastUpdatedAt, OffsetDateTime nextAutoSyncAt,
                        OffsetDateTime autoSyncDisabledAt, OffsetDateTime consentExpiresAt) {}
 
     @JsonIgnoreProperties(ignoreUnknown = true)

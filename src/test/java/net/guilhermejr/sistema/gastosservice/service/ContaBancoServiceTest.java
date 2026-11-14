@@ -95,7 +95,7 @@ public class ContaBancoServiceTest {
                 transacao("depois", "-100", "2026-10-11T12:00:00Z", "Pix enviado"),
                 transacao("zero", "0", "2026-10-12T12:00:00Z", "Tarifa estornada")));
         Mockito.when(pluggyClient.contas(Mockito.any())).thenReturn(List.of(
-                new PluggyClient.Conta("cc1", "BANK", "itau", "00003152-3", new BigDecimal("1226.04"), null)));
+                new PluggyClient.Conta("cc1", null, "BANK", null, "itau", "00003152-3", new BigDecimal("1226.04"), null, null)));
 
         SincronizacaoContaResponse resposta = service.sincronizar(conta);
 
@@ -194,6 +194,23 @@ public class ContaBancoServiceTest {
         Assertions.assertTrue(salario.getRealizado());
         Assertions.assertEquals(LocalDate.of(2026, 10, 27), salario.getData());
         Mockito.verify(lancamentoRepository).save(salario);
+
+    }
+
+    private static PluggyClient.Conta contaDoBanco(String subtype, String nome, String transferencia) {
+        return new PluggyClient.Conta("x", "i1", "BANK", subtype, nome, null, new BigDecimal("0"), null,
+                new PluggyClient.DadosBancarios(transferencia));
+    }
+
+    @Test
+    @DisplayName("Conta corrente e poupança do mesmo banco aparecem com o banco e o tipo")
+    public void nome_da_conta_do_banco() {
+
+        Assertions.assertEquals("Itaú · Conta corrente", ContaBancoService.nome(contaDoBanco("CHECKING_ACCOUNT", "itau", "341/0221/00000716-4")));
+        Assertions.assertEquals("Itaú · Poupança", ContaBancoService.nome(contaDoBanco("SAVINGS_ACCOUNT", "itau", "341/0221/00000716-4")));
+        Assertions.assertEquals("Nubank · Conta corrente", ContaBancoService.nome(
+                contaDoBanco("CHECKING_ACCOUNT", "Nu Pagamentos S.A. - Instituição de Pagamento", "260/0001/89243728-2")));
+        Assertions.assertEquals("outra", ContaBancoService.nome(contaDoBanco(null, "outra", null)));
 
     }
 
