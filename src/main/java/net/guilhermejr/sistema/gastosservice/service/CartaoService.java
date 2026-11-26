@@ -20,6 +20,7 @@ import net.guilhermejr.sistema.gastosservice.util.OrdemUtil;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.format.DateTimeFormatter;
@@ -40,6 +41,7 @@ public class CartaoService {
     private final ContaService contaService;
     private final CartaoMapper cartaoMapper;
     private final AuthenticationCurrentUserService authenticationCurrentUserService;
+    private final Clock clock;
 
     public List<CartaoResponse> retornar(boolean somenteAtivos) {
 
@@ -80,6 +82,13 @@ public class CartaoService {
     /**
      * Mudar vencimento ou fechamento muda a fatura das compras ainda não pagas, então
      * elas são reposicionadas. As já pagas ficam onde estavam.
+     *
+     * <p>Com {@code mudancaNoBanco}, a mudança foi feita no banco e vale a partir da fatura
+     * que está aberta agora (pelo ciclo antigo): ela passa a fechar no novo dia, ficando
+     * mais longa ou mais curta, e nada vai para uma fatura antes dela. As fechadas e as
+     * parcelas ficam no mês em que estão — o banco lança uma parcela por fatura, qualquer
+     * que seja o ciclo. Sem a opção, tudo o que está pendente é recalculado pela data,
+     * como para corrigir um dia cadastrado errado.
      */
     @Transactional
     public CartaoResponse atualizar(Long id, CartaoRequest cartaoRequest) {
@@ -94,13 +103,26 @@ public class CartaoService {
 
         boolean mudouCiclo = !cartao.getDiaVencimento().equals(cartaoRequest.getDiaVencimento())
                 || !cartao.getDiasFechamento().equals(cartaoRequest.getDiasFechamento());
+        boolean peloBanco = mudouCiclo && Boolean.TRUE.equals(cartaoRequest.getMudancaNoBanco());
+        YearMonth aberta = YearMonth.from(CalendarioUtil.vencimentoDaCompra(LocalDate.now(clock),
+                cartao.getDiaVencimento(), cartao.getDiasFechamento()));
+        int diaAnterior = cartao.getDiaVencimento();
 
         cartao.setNome(nome);
         cartao.setDiaVencimento(cartaoRequest.getDiaVencimento());
         cartao.setDiasFechamento(cartaoRequest.getDiasFechamento());
         cartao.setConta(conta);
 
-        if (mudouCiclo) {
+        if (peloBanco) {
+            if (cartao.getBancoContaId() != null) {
+                // A fatura fechada que o banco ainda informa é a do ciclo antigo; até a primeira
+                // no novo dia fechar, ela não pode fazer a sincronização voltar o vencimento.
+                cartao.setBancoVencimento(CalendarioUtil.vencimentoNoMes(aberta.minusMonths(1), diaAnterior));
+            }
+            ajustarBancoInicioFatura(cartao);
+            int reposicionados = reposicionarNoNovoCiclo(cartao, aberta, aberta);
+            log.info("Cartão {}: ciclo mudado no banco a partir da fatura de {}; {} lançamentos reposicionados", id, aberta, reposicionados);
+        } else if (mudouCiclo) {
             List<Lancamento> pendentes = lancamentoRepository.findAllByCartaoAndRealizadoFalse(cartao);
             pendentes.forEach(l -> posicionarNaFatura(l, true));
             lancamentoRepository.saveAll(pendentes);
@@ -112,36 +134,65 @@ public class CartaoService {
     }
 
     /**
-     * O banco passou a vencer a fatura em outro dia. Diferente da edição à mão, a fatura
-     * que já fechou fica como o banco a fechou: só os lançamentos não pagos da fatura em
-     * aberto ({@code aberta}) em diante seguem o novo ciclo — o que pode trazer uma compra
-     * para a fatura fechada, quando o banco a fechou depois. Os de antes ficam no mês em
-     * que estão, no novo dia.
+     * O banco passou a vencer a fatura em outro dia, e a sincronização percebeu pela fatura
+     * que fechou. Diferente da edição à mão, a fatura que já fechou fica como o banco a
+     * fechou: só os lançamentos não pagos da fatura em aberto ({@code aberta}, já no novo
+     * ciclo) em diante seguem o novo ciclo — o que pode trazer uma compra para a fatura
+     * fechada, quando o banco a fechou depois, mas não para antes dela.
      */
     @Transactional
     public void mudarVencimento(Cartao cartao, int diaVencimento, YearMonth aberta) {
 
         cartao.setDiaVencimento(diaVencimento);
+        ajustarBancoInicioFatura(cartao);
+        int reposicionados = reposicionarNoNovoCiclo(cartao, aberta, aberta.minusMonths(1));
+        cartaoRepository.save(cartao);
+        log.info("Cartão {}: vencimento passou para o dia {}; {} lançamentos reposicionados a partir da fatura de {}",
+                cartao.getId(), diaVencimento, reposicionados, aberta);
+
+    }
+
+    private static void ajustarBancoInicioFatura(Cartao cartao) {
         if (cartao.getBancoInicioFatura() != null) {
-            cartao.setBancoInicioFatura(CalendarioUtil.vencimentoNoMes(YearMonth.from(cartao.getBancoInicioFatura()), diaVencimento));
+            cartao.setBancoInicioFatura(CalendarioUtil.vencimentoNoMes(YearMonth.from(cartao.getBancoInicioFatura()),
+                    cartao.getDiaVencimento()));
         }
+    }
+
+    /**
+     * Reposiciona os lançamentos não pagos quando o ciclo muda no banco, já com o novo dia
+     * e fechamento no cartão. Os de faturas antes de {@code aberta} e as parcelas ficam no
+     * mês em que estão, só no novo dia: o banco põe uma parcela em cada fatura, e pela data
+     * a parcela de um dia antes do novo fechamento cairia um mês antes, juntando duas na
+     * mesma fatura. Os demais seguem o novo ciclo pela data, mas nunca antes de
+     * {@code minimo}. Fora do mês natural, ficam marcados como transferidos, para que editar
+     * o lançamento não os tire de lá. Devolve quantos seguiram o novo ciclo.
+     */
+    private int reposicionarNoNovoCiclo(Cartao cartao, YearMonth aberta, YearMonth minimo) {
 
         List<Lancamento> pendentes = lancamentoRepository.findAllByCartaoAndRealizadoFalse(cartao);
         int reposicionados = 0;
         for (Lancamento lancamento : pendentes) {
             YearMonth mes = YearMonth.from(lancamento.getFatura());
-            if (mes.isBefore(aberta)) {
-                lancamento.setFatura(CalendarioUtil.vencimentoNoMes(mes, diaVencimento));
+            if (mes.isBefore(aberta) || lancamento.getParcelamento() != null) {
+                manterNoMes(lancamento, mes);
             } else {
                 posicionarNaFatura(lancamento, true);
+                if (YearMonth.from(lancamento.getFatura()).isBefore(minimo)) {
+                    manterNoMes(lancamento, minimo);
+                }
                 reposicionados++;
             }
         }
         lancamentoRepository.saveAll(pendentes);
-        cartaoRepository.save(cartao);
-        log.info("Cartão {}: vencimento passou para o dia {}; {} lançamentos reposicionados a partir da fatura de {}",
-                cartao.getId(), diaVencimento, reposicionados, aberta);
+        return reposicionados;
 
+    }
+
+    private void manterNoMes(Lancamento lancamento, YearMonth mes) {
+        Cartao cartao = lancamento.getCartao();
+        lancamento.setFatura(CalendarioUtil.vencimentoNoMes(mes, cartao.getDiaVencimento()));
+        lancamento.setFaturaTransferida(!mes.equals(YearMonth.from(faturaDaCompra(cartao, lancamento))));
     }
 
     /**

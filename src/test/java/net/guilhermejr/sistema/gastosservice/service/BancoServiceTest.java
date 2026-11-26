@@ -183,6 +183,11 @@ public class BancoServiceTest {
 
     /** Sincroniza o cartão que vence dia 6 com o banco informando {@code vencimento}. */
     private static SincronizacaoBancoResponse sincronizarComVencimento(CartaoService cartaoService, String vencimento) {
+        return sincronizarComVencimento(cartaoService, vencimento, 6, null);
+    }
+
+    private static SincronizacaoBancoResponse sincronizarComVencimento(CartaoService cartaoService, String vencimento,
+                                                                       int diaVencimento, LocalDate jaVisto) {
 
         PluggyClient pluggyClient = Mockito.mock(PluggyClient.class);
         FaturaService faturaService = Mockito.mock(FaturaService.class);
@@ -195,11 +200,14 @@ public class BancoServiceTest {
                 null, new PluggyClient.DadosCredito(new BigDecimal("14000"), new BigDecimal("1283.20"), vencimento), null)));
         Mockito.when(faturaService.mesDaFaturaAtual(Mockito.any())).thenReturn(YearMonth.of(2027, 1));
         Cartao cartao = new Cartao();
-        cartao.setDiaVencimento(6);
+        cartao.setDiaVencimento(diaVencimento);
         cartao.setDiasFechamento(7);
         cartao.setBancoContaId("c1");
         cartao.setBancoInicioFatura(FATURA);
-        return bancoService.sincronizar(cartao);
+        cartao.setBancoVencimento(jaVisto);
+        SincronizacaoBancoResponse resposta = bancoService.sincronizar(cartao);
+        Assertions.assertEquals(vencimento == null ? jaVisto : LocalDate.parse(vencimento.substring(0, 10)), cartao.getBancoVencimento());
+        return resposta;
 
     }
 
@@ -226,6 +234,22 @@ public class BancoServiceTest {
         Assertions.assertNull(sincronizarComVencimento(cartaoService, "2026-11-06T00:00:00.000Z").getNovoDiaVencimento());
         Assertions.assertNull(sincronizarComVencimento(cartaoService, null).getNovoDiaVencimento());
         Mockito.verifyNoInteractions(cartaoService);
+
+    }
+
+    @Test
+    @DisplayName("Ciclo mudado à mão: a fatura do ciclo antigo, que o banco ainda informa, não volta o vencimento")
+    public void fatura_ja_vista_nao_muda() {
+
+        CartaoService cartaoService = Mockito.mock(CartaoService.class);
+
+        // Personnalité mudado para o dia 27 em 26/11; o banco segue informando 06/11 até 20/12.
+        Assertions.assertNull(sincronizarComVencimento(cartaoService, "2026-11-06", 27, LocalDate.of(2026, 11, 6)).getNovoDiaVencimento());
+        // Fecha a primeira no novo dia: 27/12 é domingo, vem 28/12.
+        Assertions.assertNull(sincronizarComVencimento(cartaoService, "2026-12-28", 27, LocalDate.of(2026, 11, 6)).getNovoDiaVencimento());
+        Mockito.verifyNoInteractions(cartaoService);
+        // Uma fatura de outro mês em outro dia volta a mudar.
+        Assertions.assertEquals(15, sincronizarComVencimento(cartaoService, "2027-01-15", 27, LocalDate.of(2026, 12, 28)).getNovoDiaVencimento());
 
     }
 

@@ -2,6 +2,8 @@ package net.guilhermejr.sistema.gastosservice.service;
 
 import net.guilhermejr.seguranca.jwt.AuthenticationCurrentUserService;
 import net.guilhermejr.sistema.gastosservice.api.mapper.CartaoMapper;
+import net.guilhermejr.sistema.gastosservice.api.request.CartaoRequest;
+import net.guilhermejr.sistema.gastosservice.domain.entity.Conta;
 import net.guilhermejr.sistema.gastosservice.domain.entity.Cartao;
 import net.guilhermejr.sistema.gastosservice.domain.entity.Lancamento;
 import net.guilhermejr.sistema.gastosservice.domain.repository.CartaoRepository;
@@ -16,9 +18,13 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
+import java.time.Clock;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.YearMonth;
 import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 
 public class CartaoServiceTest {
 
@@ -36,7 +42,7 @@ public class CartaoServiceTest {
         movimentacaoRepository = Mockito.mock(MovimentacaoRepository.class);
         cartaoService = new CartaoService(Mockito.mock(CartaoRepository.class), Mockito.mock(LancamentoRepository.class),
                 movimentacaoRepository, Mockito.mock(RecorrenciaRepository.class), Mockito.mock(ContaService.class), Mockito.mock(CartaoMapper.class),
-                Mockito.mock(AuthenticationCurrentUserService.class));
+                Mockito.mock(AuthenticationCurrentUserService.class), Clock.systemDefaultZone());
 
         Cartao cartao = new Cartao();
         cartao.setDiaVencimento(10);
@@ -174,7 +180,7 @@ public class CartaoServiceTest {
         LancamentoRepository lancamentoRepository = Mockito.mock(LancamentoRepository.class);
         CartaoService servico = new CartaoService(Mockito.mock(CartaoRepository.class), lancamentoRepository,
                 Mockito.mock(MovimentacaoRepository.class), Mockito.mock(RecorrenciaRepository.class), Mockito.mock(ContaService.class),
-                Mockito.mock(CartaoMapper.class), Mockito.mock(AuthenticationCurrentUserService.class));
+                Mockito.mock(CartaoMapper.class), Mockito.mock(AuthenticationCurrentUserService.class), Clock.systemDefaultZone());
 
         // Vencia dia 6 (fechando dia 29/30) e passa a vencer dia 25 (fechando dia 18).
         Cartao cartao = new Cartao();
@@ -185,8 +191,9 @@ public class CartaoServiceTest {
         Lancamento antesDoFechamento = pendente(cartao, LocalDate.of(2026, 12, 5));  // 06/01
         Lancamento noFechamento = pendente(cartao, LocalDate.of(2026, 12, 18));      // 06/01
         Lancamento parcela = pendente(cartao, LocalDate.of(2027, 3, 26));            // 06/04
+        Lancamento parcelaDoDia5 = parcela(pendente(cartao, LocalDate.of(2026, 12, 5)));  // 06/01
         Mockito.when(lancamentoRepository.findAllByCartaoAndRealizadoFalse(cartao))
-                .thenReturn(List.of(fechada, antesDoFechamento, noFechamento, parcela));
+                .thenReturn(List.of(fechada, antesDoFechamento, noFechamento, parcela, parcelaDoDia5));
 
         // Em 19/12, com o novo ciclo, a fatura aberta é a de janeiro.
         servico.mudarVencimento(cartao, 25, YearMonth.of(2027, 1));
@@ -198,6 +205,117 @@ public class CartaoServiceTest {
         Assertions.assertEquals(LocalDate.of(2026, 12, 25), antesDoFechamento.getFatura());
         Assertions.assertEquals(LocalDate.of(2027, 1, 25), noFechamento.getFatura());
         Assertions.assertEquals(LocalDate.of(2027, 4, 25), parcela.getFatura());
+        // Pela data iria para dezembro, que já tem a parcela anterior: fica em janeiro.
+        Assertions.assertEquals(LocalDate.of(2027, 1, 25), parcelaDoDia5.getFatura());
+        Assertions.assertTrue(parcelaDoDia5.getFaturaTransferida());
+
+    }
+
+    private static Lancamento parcela(Lancamento lancamento) {
+        lancamento.setParcelamento(UUID.randomUUID());
+        lancamento.setParcela(3);
+        lancamento.setTotalParcelas(10);
+        return lancamento;
+    }
+
+    /**
+     * O caso real do Personnalité: vencia dia 6 (fechando 30/10 a fatura de novembro), passou
+     * a vencer dia 27 com fechamento dia 20 e o banco pulou novembro — a fatura de 27/12 fica
+     * com tudo de 30/10 a 19/12. A troca é feita à mão em 26/11.
+     */
+    private CartaoService servicoEm(LocalDate hoje, LancamentoRepository lancamentoRepository, CartaoRepository cartaoRepository) {
+        Clock clock = Clock.fixed(hoje.atStartOfDay(ZoneId.of("America/Bahia")).toInstant(), ZoneId.of("America/Bahia"));
+        AuthenticationCurrentUserService usuario = Mockito.mock(AuthenticationCurrentUserService.class, Mockito.RETURNS_DEEP_STUBS);
+        return new CartaoService(cartaoRepository, lancamentoRepository, Mockito.mock(MovimentacaoRepository.class),
+                Mockito.mock(RecorrenciaRepository.class), Mockito.mock(ContaService.class), Mockito.mock(CartaoMapper.class),
+                usuario, clock);
+    }
+
+    private static Cartao personnalite() {
+        Conta conta = new Conta();
+        conta.setId(1L);
+        Cartao cartao = new Cartao();
+        cartao.setId(30L);
+        cartao.setNome("Personnalité");
+        cartao.setDiaVencimento(6);
+        cartao.setDiasFechamento(7);
+        cartao.setConta(conta);
+        cartao.setBancoContaId("c1");
+        cartao.setBancoInicioFatura(LocalDate.of(2026, 11, 6));
+        return cartao;
+    }
+
+    private static CartaoRequest para27(Boolean mudancaNoBanco) {
+        return CartaoRequest.builder().nome("Personnalité").diaVencimento(27).diasFechamento(7).contaId(1L)
+                .mudancaNoBanco(mudancaNoBanco).build();
+    }
+
+    @Test
+    @DisplayName("Ciclo mudado no banco: a fatura aberta absorve tudo até o novo fechamento e as parcelas ficam no mês")
+    public void ciclo_mudado_no_banco() {
+
+        LancamentoRepository lancamentoRepository = Mockito.mock(LancamentoRepository.class);
+        CartaoRepository cartaoRepository = Mockito.mock(CartaoRepository.class);
+        Cartao cartao = personnalite();
+        Mockito.when(cartaoRepository.findByIdAndUsuario(Mockito.eq(30L), Mockito.any())).thenReturn(Optional.of(cartao));
+        Mockito.when(cartaoRepository.save(Mockito.any())).thenAnswer(i -> i.getArgument(0));
+
+        Lancamento compraDe05Nov = pendente(cartao, LocalDate.of(2026, 11, 5));       // 06/12
+        Lancamento compraDe25Nov = pendente(cartao, LocalDate.of(2026, 11, 25));      // 06/12
+        Lancamento fixaDe02Dez = pendente(cartao, LocalDate.of(2026, 12, 2));         // 06/01
+        Lancamento fixaDe28Dez = pendente(cartao, LocalDate.of(2026, 12, 28));        // 06/01
+        Lancamento parcelaDe16Nov = parcela(pendente(cartao, LocalDate.of(2026, 11, 16)));  // 06/12
+        Lancamento parcelaDe16Dez = parcela(pendente(cartao, LocalDate.of(2026, 12, 16)));  // 06/01
+        Lancamento parcelaDe26Dez = parcela(pendente(cartao, LocalDate.of(2026, 12, 26)));  // 06/01
+        Mockito.when(lancamentoRepository.findAllByCartaoAndRealizadoFalse(cartao)).thenReturn(List.of(
+                compraDe05Nov, compraDe25Nov, fixaDe02Dez, fixaDe28Dez, parcelaDe16Nov, parcelaDe16Dez, parcelaDe26Dez));
+
+        servicoEm(LocalDate.of(2026, 11, 26), lancamentoRepository, cartaoRepository).atualizar(30L, para27(true));
+
+        Assertions.assertEquals(27, cartao.getDiaVencimento());
+        Assertions.assertEquals(LocalDate.of(2026, 11, 27), cartao.getBancoInicioFatura());
+        // A fatura de novembro (06/11) é a que o banco ainda informa como fechada.
+        Assertions.assertEquals(LocalDate.of(2026, 11, 6), cartao.getBancoVencimento());
+        // Pela data, a de 05/11 iria para 27/11, fatura que não existe: fica na aberta.
+        Assertions.assertEquals(LocalDate.of(2026, 12, 27), compraDe05Nov.getFatura());
+        Assertions.assertTrue(compraDe05Nov.getFaturaTransferida());
+        Assertions.assertEquals(LocalDate.of(2026, 12, 27), compraDe25Nov.getFatura());
+        Assertions.assertFalse(compraDe25Nov.getFaturaTransferida());
+        // Antes do fechamento de 20/12: entra na fatura longa de dezembro.
+        Assertions.assertEquals(LocalDate.of(2026, 12, 27), fixaDe02Dez.getFatura());
+        Assertions.assertFalse(fixaDe02Dez.getFaturaTransferida());
+        Assertions.assertEquals(LocalDate.of(2027, 1, 27), fixaDe28Dez.getFatura());
+        // Uma parcela por fatura: a de 16/12 não se junta à de 16/11.
+        Assertions.assertEquals(LocalDate.of(2026, 12, 27), parcelaDe16Nov.getFatura());
+        Assertions.assertEquals(LocalDate.of(2027, 1, 27), parcelaDe16Dez.getFatura());
+        Assertions.assertTrue(parcelaDe16Dez.getFaturaTransferida());
+        Assertions.assertEquals(LocalDate.of(2027, 1, 27), parcelaDe26Dez.getFatura());
+        Assertions.assertFalse(parcelaDe26Dez.getFaturaTransferida());
+
+        // Editar a parcela depois não a tira do mês escolhido.
+        servicoEm(LocalDate.of(2026, 11, 26), lancamentoRepository, cartaoRepository).posicionarNaFatura(parcelaDe16Dez, true);
+        Assertions.assertEquals(LocalDate.of(2027, 1, 27), parcelaDe16Dez.getFatura());
+
+    }
+
+    @Test
+    @DisplayName("Sem a opção do banco, mudar o ciclo recalcula tudo o que está pendente pela data")
+    public void ciclo_mudado_sem_banco() {
+
+        LancamentoRepository lancamentoRepository = Mockito.mock(LancamentoRepository.class);
+        CartaoRepository cartaoRepository = Mockito.mock(CartaoRepository.class);
+        Cartao cartao = personnalite();
+        Mockito.when(cartaoRepository.findByIdAndUsuario(Mockito.eq(30L), Mockito.any())).thenReturn(Optional.of(cartao));
+        Mockito.when(cartaoRepository.save(Mockito.any())).thenAnswer(i -> i.getArgument(0));
+        Lancamento compraDe05Nov = pendente(cartao, LocalDate.of(2026, 11, 5));
+        Lancamento parcelaDe16Dez = parcela(pendente(cartao, LocalDate.of(2026, 12, 16)));
+        Mockito.when(lancamentoRepository.findAllByCartaoAndRealizadoFalse(cartao)).thenReturn(List.of(compraDe05Nov, parcelaDe16Dez));
+
+        servicoEm(LocalDate.of(2026, 11, 26), lancamentoRepository, cartaoRepository).atualizar(30L, para27(false));
+
+        Assertions.assertEquals(LocalDate.of(2026, 11, 27), compraDe05Nov.getFatura());
+        Assertions.assertEquals(LocalDate.of(2026, 12, 27), parcelaDe16Dez.getFatura());
+        Assertions.assertNull(cartao.getBancoVencimento());
 
     }
 }

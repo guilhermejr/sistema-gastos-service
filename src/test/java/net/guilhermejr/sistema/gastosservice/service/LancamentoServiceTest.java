@@ -120,7 +120,7 @@ public class LancamentoServiceTest {
         AuthenticationCurrentUserService usuario = Mockito.mock(AuthenticationCurrentUserService.class, Answers.RETURNS_DEEP_STUBS);
         movimentacaoRepository = Mockito.mock(MovimentacaoRepository.class);
         CartaoService cartaoService = new CartaoService(cartaoRepository, lancamentoRepository, movimentacaoRepository, Mockito.mock(RecorrenciaRepository.class),
-                Mockito.mock(ContaService.class), Mockito.mock(CartaoMapper.class), usuario);
+                Mockito.mock(ContaService.class), Mockito.mock(CartaoMapper.class), usuario, java.time.Clock.systemDefaultZone());
         CategoriaService categoriaService = Mockito.mock(CategoriaService.class);
         Mockito.when(categoriaService.categoriaParaLancamento(Mockito.any(), Mockito.any())).thenReturn(new Categoria());
         Mockito.when(lancamentoRepository.saveAll(Mockito.any())).thenAnswer(i -> i.getArgument(0));

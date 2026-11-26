@@ -150,11 +150,17 @@ public class BancoService {
                 .filter(conta -> conta.id().equals(cartao.getBancoContaId()) && conta.creditData() != null)
                 .findFirst()
                 .map(PluggyClient.Conta::creditData);
-        // Antes das transações: elas são guardadas no dia de vencimento do cartão.
-        Integer novoDiaVencimento = credito.map(PluggyClient.DadosCredito::vencimento)
+        // Antes das transações: elas são guardadas no dia de vencimento do cartão. Só uma
+        // fatura fechada de outro mês conta: a que já foi vista (ou a do ciclo antigo, depois
+        // de o ciclo ser mudado à mão) continua sendo informada até a próxima fechar.
+        Optional<LocalDate> vencimentoBanco = credito.map(PluggyClient.DadosCredito::vencimento);
+        Integer novoDiaVencimento = vencimentoBanco
+                .filter(vencimento -> cartao.getBancoVencimento() == null
+                        || !YearMonth.from(vencimento).equals(YearMonth.from(cartao.getBancoVencimento())))
                 .filter(vencimento -> !CalendarioUtil.mesmoVencimento(vencimento, cartao.getDiaVencimento()))
                 .map(LocalDate::getDayOfMonth)
                 .orElse(null);
+        vencimentoBanco.ifPresent(cartao::setBancoVencimento);
         if (novoDiaVencimento != null) {
             int anterior = cartao.getDiaVencimento();
             cartao.setDiaVencimento(novoDiaVencimento);
@@ -219,6 +225,7 @@ public class BancoService {
     /** Trocar ou desfazer a ligação apaga o que veio do cartão do banco anterior. */
     private static void limparBanco(Cartao cartao) {
         cartao.setBancoSincronizado(null);
+        cartao.setBancoVencimento(null);
         cartao.setBancoLimite(null);
         cartao.setBancoLimiteDisponivel(null);
     }

@@ -30,4 +30,10 @@ public class CartaoRequest {
     @NotNull
     private Long contaId;
 
+    /**
+     * A mudança de vencimento ou fechamento foi feita no banco e vale a partir da fatura
+     * em aberto: as fechadas e as parcelas ficam onde estão. Ver CartaoService.atualizar.
+     */
+    private Boolean mudancaNoBanco;
+
 }

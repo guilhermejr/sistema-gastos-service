@@ -51,6 +51,12 @@ public class Cartao extends Auditoria implements Serializable, Ordenavel {
     /** Vencimento da primeira fatura cujas transações são buscadas no banco. */
     private LocalDate bancoInicioFatura;
 
+    /**
+     * Vencimento da última fatura fechada que o banco informou e que já foi levado em conta.
+     * Outra fatura do mesmo mês não volta a mudar o dia de vencimento do cartão.
+     */
+    private LocalDate bancoVencimento;
+
     /** Última busca das transações no banco, em UTC. */
     private LocalDateTime bancoSincronizado;
 
