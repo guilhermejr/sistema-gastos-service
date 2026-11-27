@@ -41,13 +41,9 @@ public record Ciclo(YearMonth nome, LocalDate inicio, LocalDate fim) {
         return YearMonth.from(inicio);
     }
 
-    /**
-     * Mês da fatura de um cartão que vence dentro do ciclo. O ciclo tem exatamente um
-     * dia de cada dia do mês, então cada cartão tem uma fatura nele: no mês em que o
-     * ciclo começa se vence no dia de início ou depois, senão no mês seguinte.
-     */
-    public YearMonth mesDaFatura(int diaVencimento) {
-        return diaVencimento >= inicio.getDayOfMonth() ? mesInicio() : mesInicio().plusMonths(1);
+    /** Se a data está dentro do ciclo, nas duas pontas inclusive. */
+    public boolean contem(LocalDate data) {
+        return !data.isBefore(inicio) && !data.isAfter(fim);
     }
 
 }

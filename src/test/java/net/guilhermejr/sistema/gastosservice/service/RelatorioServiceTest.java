@@ -106,9 +106,9 @@ public class RelatorioServiceTest {
                         emConta(TipoLancamento.D, investimento, "50.00")));
         Mockito.when(lancamentoRepository.findAllByUsuarioAndCartaoIsNotNullAndFaturaBetween(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any()))
                 .thenReturn(List.of(noCartao(pagoPelaCorrente, "200.00"), noCartao(pagoPeloInvestimento, "70.00"), noCartao(semConta, "20.00")));
-        Mockito.when(faturaService.resumo(ArgumentMatchers.eq(pagoPelaCorrente), ArgumentMatchers.any(), ArgumentMatchers.any()))
+        Mockito.when(faturaService.resumo(ArgumentMatchers.eq(pagoPelaCorrente), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any()))
                 .thenReturn(fatura(pagoPelaCorrente, "200.00"));
-        Mockito.when(faturaService.resumo(ArgumentMatchers.eq(semConta), ArgumentMatchers.any(), ArgumentMatchers.any()))
+        Mockito.when(faturaService.resumo(ArgumentMatchers.eq(semConta), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any()))
                 .thenReturn(fatura(semConta, "20.00"));
 
         RelatorioService.Calculo calculo = relatorioService.calcular(UUID.randomUUID(), ciclo, Conta::getSomaSaldoGeral);
@@ -117,7 +117,44 @@ public class RelatorioServiceTest {
         Assertions.assertEquals(new BigDecimal("100.00"), calculo.saidas().getRealizado());
         Assertions.assertEquals(new BigDecimal("220.00"), calculo.saidas().getPendente());
         Assertions.assertEquals(2, calculo.faturas().size());
-        Mockito.verify(faturaService, Mockito.never()).resumo(ArgumentMatchers.eq(pagoPeloInvestimento), ArgumentMatchers.any(), ArgumentMatchers.any());
+        Mockito.verify(faturaService, Mockito.never()).resumo(ArgumentMatchers.eq(pagoPeloInvestimento), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any());
+
+    }
+
+    private static Lancamento noCartao(Cartao cartao, String valor, LocalDate fatura) {
+
+        Lancamento lancamento = noCartao(cartao, valor);
+        lancamento.setFatura(fatura);
+        return lancamento;
+
+    }
+
+    @Test
+    @DisplayName("A fatura entra no ciclo em que venceu de fato, não no do dia atual do cartão")
+    public void fatura_pelo_vencimento_gravado() {
+
+        // Personnalité, nov/2026: o vencimento mudou de 6 para 27 e o Itaú pulou novembro.
+        // A de 06/11 foi paga antes e guardou o dia 6; as seguintes estão no dia 27.
+        Cartao personnalite = cartao(30, null);
+        personnalite.setDiaVencimento(27);
+        Lancamento novembro = noCartao(personnalite, "6015.59", LocalDate.of(2026, 11, 6));
+        Lancamento dezembro = noCartao(personnalite, "7443.62", LocalDate.of(2026, 12, 27));
+        Mockito.when(lancamentoRepository.findAllByUsuarioAndCartaoIsNotNullAndFaturaBetween(ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any()))
+                .thenReturn(List.of(novembro, dezembro));
+        Mockito.when(faturaService.resumo(ArgumentMatchers.eq(personnalite), ArgumentMatchers.any(), ArgumentMatchers.any(), ArgumentMatchers.any()))
+                .thenAnswer(i -> fatura(personnalite, ((List<Lancamento>) i.getArgument(2)).getFirst().getValor().toPlainString()));
+
+        // Ciclo do dia 27: Novembro é 27/10 a 26/11, Dezembro 27/11 a 26/12, Janeiro 27/12 a 26/01.
+        RelatorioService.Calculo cicloNovembro = relatorioService.calcular(UUID.randomUUID(), Ciclo.chamado(YearMonth.of(2026, 11), 27));
+        Assertions.assertEquals(new BigDecimal("6015.59"), cicloNovembro.saidas().getTotal());
+        Mockito.verify(faturaService).resumo(personnalite, YearMonth.of(2026, 11), List.of(novembro), LocalDate.of(2026, 11, 6));
+
+        RelatorioService.Calculo cicloDezembro = relatorioService.calcular(UUID.randomUUID(), Ciclo.chamado(YearMonth.of(2026, 12), 27));
+        Assertions.assertTrue(cicloDezembro.faturas().isEmpty());
+        Assertions.assertEquals(0, cicloDezembro.saidas().getTotal().signum());
+
+        RelatorioService.Calculo cicloJaneiro = relatorioService.calcular(UUID.randomUUID(), Ciclo.chamado(YearMonth.of(2027, 1), 27));
+        Assertions.assertEquals(new BigDecimal("7443.62"), cicloJaneiro.saidas().getTotal());
 
     }
 

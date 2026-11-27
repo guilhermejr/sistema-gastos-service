@@ -74,24 +74,15 @@ public class CicloTest {
     }
 
     @Test
-    @DisplayName("Cada cartão tem a fatura cujo vencimento cai dentro do ciclo")
-    public void fatura_do_cartao_no_ciclo() {
+    @DisplayName("O ciclo contém as datas do início ao fim, inclusive")
+    public void contem_data() {
 
         Ciclo ciclo = Ciclo.chamado(OUTUBRO, 5); // 05/10 a 04/11
 
-        Assertions.assertEquals(OUTUBRO, ciclo.mesDaFatura(10));
-        Assertions.assertEquals(OUTUBRO, ciclo.mesDaFatura(5));
-        Assertions.assertEquals(OUTUBRO, ciclo.mesDaFatura(31));
-        Assertions.assertEquals(YearMonth.of(2026, 11), ciclo.mesDaFatura(4));
-        Assertions.assertEquals(OUTUBRO, Ciclo.chamado(OUTUBRO, 1).mesDaFatura(1));
-
-        for (int dia = 1; dia <= 28; dia++) {
-            for (int vencimento = 1; vencimento <= 31; vencimento++) {
-                Ciclo c = Ciclo.chamado(YearMonth.of(2027, 2), dia);
-                LocalDate data = CalendarioUtil.vencimentoNoMes(c.mesDaFatura(vencimento), vencimento);
-                Assertions.assertFalse(data.isBefore(c.inicio()) || data.isAfter(c.fim()), "dia " + dia + ", vencimento " + vencimento);
-            }
-        }
+        Assertions.assertTrue(ciclo.contem(LocalDate.of(2026, 10, 5)));
+        Assertions.assertTrue(ciclo.contem(LocalDate.of(2026, 11, 4)));
+        Assertions.assertFalse(ciclo.contem(LocalDate.of(2026, 10, 4)));
+        Assertions.assertFalse(ciclo.contem(LocalDate.of(2026, 11, 5)));
 
     }
 

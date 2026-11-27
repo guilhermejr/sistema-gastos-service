@@ -27,6 +27,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -225,9 +226,13 @@ public class RelatorioService {
      * com as contas que entram no Saldo. Quem chama gera antes as ocorrências fixas até
      * {@link #ateOndeGerar}.
      *
-     * <p>A fatura de cada cartão é a do mês em que o vencimento atual dele cai dentro do
-     * ciclo ({@link Ciclo#mesDaFatura}), buscada pelo mês inteiro como em todo o resto —
-     * compras já pagas guardam o vencimento antigo se o dia do cartão mudou.
+     * <p>Entra cada fatura (cartão e mês, buscada pelo mês inteiro como em todo o resto)
+     * que <b>venceu de fato</b> dentro do ciclo: o vencimento é o gravado nos lançamentos
+     * dela, não o dia atual do cartão. Quando o dia muda, as faturas já pagas guardam o
+     * antigo — a do Personnalité de 06/11/2026, paga antes da mudança para o dia 27, pelo
+     * dia atual cairia em 27/11, no ciclo seguinte. Com dias diferentes no mesmo mês vale
+     * o maior: os pendentes são regravados no dia atual, a informação mais nova. Depois de
+     * uma mudança de dia, um ciclo pode ter duas faturas do mesmo cartão, ou nenhuma.
      */
     public Calculo calcular(UUID usuario, Ciclo ciclo, Predicate<Conta> entra) {
 
@@ -235,17 +240,24 @@ public class RelatorioService {
                 .findAllByUsuarioAndDataBetweenOrderByDataAscIdAsc(usuario, ciclo.inicio(), ciclo.fim())
                 .stream().filter(l -> l.getConta() != null && entra.test(l.getConta())).toList();
 
+        // O ciclo atravessa no máximo dois meses, os mesmos em que pode cair o vencimento.
         YearMonth primeiro = ciclo.mesInicio();
-        Map<Cartao, List<Lancamento>> porCartao = lancamentoRepository
+        Map<Cartao, Map<YearMonth, List<Lancamento>>> porFatura = lancamentoRepository
                 .findAllByUsuarioAndCartaoIsNotNullAndFaturaBetween(usuario, primeiro.atDay(1), primeiro.plusMonths(1).atEndOfMonth())
                 .stream()
                 .filter(l -> l.getCartao().getConta() == null || entra.test(l.getCartao().getConta()))
-                .filter(l -> YearMonth.from(l.getFatura()).equals(ciclo.mesDaFatura(l.getCartao().getDiaVencimento())))
-                .collect(Collectors.groupingBy(Lancamento::getCartao));
-        List<FaturaResumidaResponse> faturas = porCartao.entrySet().stream()
-                .map(e -> faturaService.resumo(e.getKey(), ciclo.mesDaFatura(e.getKey().getDiaVencimento()), e.getValue()))
-                .sorted(Comparator.comparing(FaturaResumidaResponse::getVencimento).thenComparing(FaturaResumidaResponse::getCartaoNome))
-                .toList();
+                .collect(Collectors.groupingBy(Lancamento::getCartao, Collectors.groupingBy(l -> YearMonth.from(l.getFatura()))));
+
+        List<FaturaResumidaResponse> faturas = new ArrayList<>();
+        List<Lancamento> noCartao = new ArrayList<>();
+        porFatura.forEach((cartao, porMes) -> porMes.forEach((mes, lancamentos) -> {
+            LocalDate vencimento = lancamentos.stream().map(Lancamento::getFatura).max(Comparator.naturalOrder()).orElseThrow();
+            if (ciclo.contem(vencimento)) {
+                faturas.add(faturaService.resumo(cartao, mes, lancamentos, vencimento));
+                noCartao.addAll(lancamentos);
+            }
+        }));
+        faturas.sort(Comparator.comparing(FaturaResumidaResponse::getVencimento).thenComparing(FaturaResumidaResponse::getCartaoNome));
 
         TotaisResponse entradas = totais(emConta, TipoLancamento.R);
         TotaisResponse saidasEmConta = totais(emConta, TipoLancamento.D);
@@ -255,7 +267,6 @@ public class RelatorioService {
                 saidasEmConta.getRealizado().add(faturasTotal.subtract(faturasPendente)),
                 saidasEmConta.getPendente().add(faturasPendente));
 
-        List<Lancamento> noCartao = porCartao.values().stream().flatMap(List::stream).toList();
         return new Calculo(entradas, saidas, emConta, noCartao, faturas);
 
     }

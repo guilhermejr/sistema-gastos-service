@@ -152,8 +152,15 @@ public class FaturaService {
 
     /** Resumo da fatura do mês a partir dos lançamentos dela, já carregados. */
     public FaturaResumidaResponse resumo(Cartao cartao, YearMonth mes, List<Lancamento> lancamentos) {
+        return resumo(cartao, mes, lancamentos, CalendarioUtil.vencimentoNoMes(mes, cartao.getDiaVencimento()));
+    }
 
-        LocalDate vencimento = CalendarioUtil.vencimentoNoMes(mes, cartao.getDiaVencimento());
+    /**
+     * Resumo com o vencimento dado em vez do dia atual do cartão: o relatório usa o
+     * vencimento gravado nos lançamentos, que numa fatura antiga pode ser o dia antigo.
+     */
+    public FaturaResumidaResponse resumo(Cartao cartao, YearMonth mes, List<Lancamento> lancamentos, LocalDate vencimento) {
+
         LocalDate fechamento = CalendarioUtil.fechamento(vencimento, cartao.getDiasFechamento());
         BigDecimal pendente = liquido(lancamentos.stream().filter(l -> !l.getRealizado()).toList());
 
