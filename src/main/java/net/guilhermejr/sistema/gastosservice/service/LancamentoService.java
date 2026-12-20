@@ -279,8 +279,10 @@ public class LancamentoService {
 
     /**
      * Uma parcela por mês, no mesmo dia da compra. Só a primeira pode nascer realizada;
-     * em cartão, cada parcela cai na fatura do seu mês, deslocada pelos mesmos
-     * {@code mesesNaFatura} quando a fatura da primeira foi escolhida à mão.
+     * em cartão, cada parcela cai na fatura seguinte à da anterior — não pela própria
+     * data, que no dia do fechamento pularia um mês (ver CalendarioUtil.vencimentoDaParcela)
+     * —, deslocada pelos mesmos {@code mesesNaFatura} quando a fatura da primeira foi
+     * escolhida à mão.
      */
     private List<Lancamento> parcelar(Lancamento base, Integer quantidade, long mesesNaFatura) {
 
@@ -301,9 +303,15 @@ public class LancamentoService {
             parcela.setValor(valores.get(i));
             parcela.setData(CalendarioUtil.mesesDepois(base.getData(), dia, i));
             if (parcela.getCartao() != null) {
-                parcela.setFatura(cartaoService.faturaDaCompra(parcela.getCartao(), parcela));
+                Cartao cartao = parcela.getCartao();
+                LocalDate natural = CalendarioUtil.vencimentoDaParcela(base.getData(), i,
+                        cartao.getDiaVencimento(), cartao.getDiasFechamento());
+                parcela.setFatura(natural);
                 parcela.setFaturaTransferida(false);
-                deslocarFatura(parcela, mesesNaFatura);
+                if (mesesNaFatura != 0) {
+                    YearMonth mesNatural = YearMonth.from(natural);
+                    cartaoService.transferirParaFatura(parcela, mesNatural.plusMonths(mesesNaFatura), mesNatural);
+                }
             }
             if (i > 0) {
                 parcela.setRealizado(false);

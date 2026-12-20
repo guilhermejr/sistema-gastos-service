@@ -53,6 +53,9 @@ public interface LancamentoRepository extends JpaRepository<Lancamento, Long> {
 
     List<Lancamento> findAllByParcelamentoAndParcelaGreaterThanEqualAndRealizadoFalse(UUID parcelamento, Integer parcela);
 
+    /** A parcela de menor número que ainda existe na compra, paga ou não. */
+    Optional<Lancamento> findFirstByParcelamentoOrderByParcelaAsc(UUID parcelamento);
+
     List<Lancamento> findAllByRecorrenciaAndDataGreaterThanEqualAndRealizadoFalse(Recorrencia recorrencia, LocalDate data);
 
     List<Lancamento> findAllByCartaoAndRealizadoFalse(Cartao cartao);

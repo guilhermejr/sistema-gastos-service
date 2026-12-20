@@ -53,6 +53,24 @@ public class CalendarioUtilTest {
     }
 
     @Test
+    @DisplayName("Parcela no dia do fechamento de fevereiro não pula março")
+    public void parcela_no_fechamento_de_fevereiro_nao_pula_marco() {
+
+        // Vence dia 6 e fecha 7 dias antes: a fatura de 06/03/2027 fecha em 27/02.
+        // Pela data, a parcela de 27/02 iria para abril, junto com a de 27/03.
+        Assertions.assertEquals(LocalDate.of(2027, 4, 6),
+                CalendarioUtil.vencimentoDaCompra(LocalDate.of(2027, 2, 27), 6, 7));
+        // Uma por fatura, a partir da primeira (27/01 → fevereiro).
+        Assertions.assertEquals(LocalDate.of(2027, 2, 6),
+                CalendarioUtil.vencimentoDaParcela(LocalDate.of(2027, 1, 27), 0, 6, 7));
+        Assertions.assertEquals(LocalDate.of(2027, 3, 6),
+                CalendarioUtil.vencimentoDaParcela(LocalDate.of(2027, 1, 27), 1, 6, 7));
+        Assertions.assertEquals(LocalDate.of(2027, 4, 6),
+                CalendarioUtil.vencimentoDaParcela(LocalDate.of(2027, 1, 27), 2, 6, 7));
+
+    }
+
+    @Test
     @DisplayName("Vencimento no dia 31 recua para o último dia em meses curtos")
     public void vencimento_dia_31_recua_em_meses_curtos() {
 

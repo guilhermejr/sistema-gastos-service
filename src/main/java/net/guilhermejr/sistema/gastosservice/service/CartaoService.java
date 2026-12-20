@@ -27,6 +27,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 @Log4j2
@@ -236,9 +237,17 @@ public class CartaoService {
      * paga: o pagamento debitou da conta o que a fatura tinha, e a compra ficaria de fora.
      */
     public void transferirParaFatura(Lancamento lancamento, YearMonth destino) {
+        transferirParaFatura(lancamento, destino, YearMonth.from(faturaDaCompra(lancamento.getCartao(), lancamento)));
+    }
+
+    /**
+     * Como {@link #transferirParaFatura(Lancamento, YearMonth)}, com a fatura natural já
+     * calculada — para as parcelas de uma compra nova, que ainda não estão no banco para
+     * {@link #faturaDaCompra} achar a primeira.
+     */
+    public void transferirParaFatura(Lancamento lancamento, YearMonth destino, YearMonth natural) {
 
         Cartao cartao = lancamento.getCartao();
-        YearMonth natural = YearMonth.from(faturaDaCompra(cartao, lancamento));
         if (!aceitaFatura(natural, destino)) {
             throw new ExceptionDefault("A compra é de " + lancamento.getData().format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
                     + " e não pode entrar numa fatura anterior à de "
@@ -279,9 +288,28 @@ public class CartaoService {
 
     }
 
-    /** Vencimento da fatura em que o lançamento entra, pelo ciclo atual do cartão. */
+    /**
+     * Vencimento da fatura em que o lançamento entra, pelo ciclo atual do cartão.
+     *
+     * <p>Uma parcela não vai pela própria data: fica tantos meses depois da fatura da
+     * primeira parcela da compra quantas parcelas houver entre elas, uma por fatura, como
+     * o banco faz ({@link CalendarioUtil#vencimentoDaParcela}). Pela data, a parcela que
+     * cai no dia do fechamento pularia um mês e juntaria duas na fatura seguinte. Sem
+     * parcela anterior no banco, vale a data.
+     */
     public LocalDate faturaDaCompra(Cartao cartao, Lancamento lancamento) {
+
+        Integer parcela = lancamento.getParcela();
+        if (lancamento.getParcelamento() != null && parcela != null && parcela > 1) {
+            Optional<Lancamento> primeira = lancamentoRepository.findFirstByParcelamentoOrderByParcelaAsc(lancamento.getParcelamento())
+                    .filter(p -> p.getParcela() != null && p.getParcela() < parcela && p.getData() != null);
+            if (primeira.isPresent()) {
+                return CalendarioUtil.vencimentoDaParcela(primeira.get().getData(), parcela - primeira.get().getParcela(),
+                        cartao.getDiaVencimento(), cartao.getDiasFechamento());
+            }
+        }
         return CalendarioUtil.vencimentoDaCompra(lancamento.getData(), cartao.getDiaVencimento(), cartao.getDiasFechamento());
+
     }
 
     /** A fatura do mês já recebeu pagamento (mesmo parcial). */

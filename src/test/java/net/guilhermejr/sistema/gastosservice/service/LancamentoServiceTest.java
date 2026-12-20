@@ -108,11 +108,15 @@ public class LancamentoServiceTest {
      * O cartão vence dia 10 e fecha dia 3: compra em 07/10 cai na fatura de novembro.
      */
     private LancamentoService comCartao() {
+        return comCartao(10, 7);
+    }
+
+    private LancamentoService comCartao(int diaVencimento, int diasFechamento) {
 
         Cartao cartao = new Cartao();
         cartao.setId(5L);
-        cartao.setDiaVencimento(10);
-        cartao.setDiasFechamento(7);
+        cartao.setDiaVencimento(diaVencimento);
+        cartao.setDiasFechamento(diasFechamento);
         cartao.setAtivo(true);
         CartaoRepository cartaoRepository = Mockito.mock(CartaoRepository.class);
         Mockito.when(cartaoRepository.findByIdAndUsuario(Mockito.eq(5L), Mockito.any())).thenReturn(Optional.of(cartao));
@@ -164,6 +168,25 @@ public class LancamentoServiceTest {
         Assertions.assertEquals(List.of(LocalDate.of(2026, 12, 10), LocalDate.of(2027, 1, 10), LocalDate.of(2027, 2, 10)),
                 salvas.getValue().stream().map(Lancamento::getFatura).toList());
         Assertions.assertTrue(salvas.getValue().stream().allMatch(Lancamento::getFaturaTransferida));
+
+    }
+
+    @Test
+    @DisplayName("Inclusão parcelada põe uma parcela por fatura, mesmo a que cai no fechamento")
+    @SuppressWarnings("unchecked")
+    public void inclusao_parcelada_uma_parcela_por_fatura() {
+
+        // O caso real: vence dia 6 e fecha 7 dias antes; a fatura de 06/03/2027 fecha em
+        // 27/02 (fevereiro curto). Pela data, a parcela de 27/02 iria para abril, junto
+        // com a de 27/03, e março ficaria sem nenhuma.
+        comCartao(6, 7).inserir(LancamentoRequest.builder().tipo(TipoLancamento.D).descricao("Compra").valor("300,00")
+                .data("27/01/2027").categoriaId(1L).cartaoId(5L).repeticao(Repeticao.PARCELADA).parcelas(3).build());
+
+        ArgumentCaptor<List<Lancamento>> salvas = ArgumentCaptor.forClass(List.class);
+        Mockito.verify(lancamentoRepository).saveAll(salvas.capture());
+        Assertions.assertEquals(List.of(LocalDate.of(2027, 2, 6), LocalDate.of(2027, 3, 6), LocalDate.of(2027, 4, 6)),
+                salvas.getValue().stream().map(Lancamento::getFatura).toList());
+        Assertions.assertTrue(salvas.getValue().stream().noneMatch(Lancamento::getFaturaTransferida));
 
     }
 

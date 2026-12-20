@@ -211,6 +211,41 @@ public class CartaoServiceTest {
 
     }
 
+    @Test
+    @DisplayName("Parcela fica uma fatura depois da anterior, não pela própria data")
+    public void parcela_segue_a_primeira_e_nao_a_data() {
+
+        LancamentoRepository lancamentoRepository = Mockito.mock(LancamentoRepository.class);
+        CartaoService servico = new CartaoService(Mockito.mock(CartaoRepository.class), lancamentoRepository,
+                Mockito.mock(MovimentacaoRepository.class), Mockito.mock(RecorrenciaRepository.class), Mockito.mock(ContaService.class),
+                Mockito.mock(CartaoMapper.class), Mockito.mock(AuthenticationCurrentUserService.class), Clock.systemDefaultZone());
+
+        // O caso real: vence dia 6 e fecha 7 dias antes; a fatura de 06/03/2027 fecha em 27/02.
+        Cartao cartao = new Cartao();
+        cartao.setDiaVencimento(6);
+        cartao.setDiasFechamento(7);
+        UUID compra = UUID.randomUUID();
+        Lancamento primeira = pendente(cartao, LocalDate.of(2026, 11, 27));   // 06/12/2026
+        primeira.setParcelamento(compra);
+        primeira.setParcela(1);
+        Lancamento quarta = pendente(cartao, LocalDate.of(2027, 2, 27));
+        quarta.setParcelamento(compra);
+        quarta.setParcela(4);
+        Mockito.when(lancamentoRepository.findFirstByParcelamentoOrderByParcelaAsc(compra)).thenReturn(Optional.of(primeira));
+
+        servico.posicionarNaFatura(quarta, true);
+
+        // Pela data iria para abril; três faturas depois da primeira é março.
+        Assertions.assertEquals(LocalDate.of(2027, 3, 6), quarta.getFatura());
+        Assertions.assertFalse(quarta.getFaturaTransferida());
+
+        // Sem parcela anterior no banco (a primeira foi apagada), vale a data.
+        Mockito.when(lancamentoRepository.findFirstByParcelamentoOrderByParcelaAsc(compra)).thenReturn(Optional.of(quarta));
+        servico.posicionarNaFatura(quarta, true);
+        Assertions.assertEquals(LocalDate.of(2027, 4, 6), quarta.getFatura());
+
+    }
+
     private static Lancamento parcela(Lancamento lancamento) {
         lancamento.setParcelamento(UUID.randomUUID());
         lancamento.setParcela(3);

@@ -57,6 +57,19 @@ public final class CalendarioUtil {
     }
 
     /**
+     * Vencimento da fatura de uma parcela: {@code parcelasDepois} meses depois da fatura
+     * em que entra a parcela de {@code dataAnterior}. O banco põe uma parcela em cada
+     * fatura, seguidas; pela data de cada uma, a parcela que cai no dia do fechamento
+     * pularia um mês — com vencimento dia 6 e fechamento 7 dias antes, a fatura de
+     * 06/03/2027 fecha em 27/02 (fevereiro curto), e a parcela de 27/02 iria para abril,
+     * junto com a de 27/03, deixando março sem nenhuma.
+     */
+    public static LocalDate vencimentoDaParcela(LocalDate dataAnterior, int parcelasDepois, int diaVencimento, int diasFechamento) {
+        YearMonth mes = YearMonth.from(vencimentoDaCompra(dataAnterior, diaVencimento, diasFechamento));
+        return vencimentoNoMes(mes.plusMonths(parcelasDepois), diaVencimento);
+    }
+
+    /**
      * O vencimento que o banco informou é o do dia configurado: o próprio dia ou, quando
      * ele cai em fim de semana ou feriado, o próximo dia útil — a fatura de 06/09/2026
      * (domingo, com o feriado de 07/09) venceu em 08/09. O adiamento pode virar o mês
